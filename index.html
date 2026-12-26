@@ -32,9 +32,18 @@
 <p id="status">ابدأ باختيار صورة. ابدأ بالقطع الأمامية (مثل اليد) ثم التي خلفها.</p>
 
 <div class="row">
-  <label>النموذج <select id="model"><option value="sam2" selected>SAM 2.1 (أدق)</option><option value="slim">SlimSAM (أخف)</option></select></label>
+  <label>النموذج <select id="model">
+    <option value="base">أقوى (ثقيل ~300MB)</option>
+    <option value="small" selected>قوي (موصى به)</option>
+    <option value="sam2">متوسط</option>
+    <option value="slim">خفيف</option></select></label>
   <button id="auto" class="main" disabled>✨ فصّخ تلقائياً</button>
-  <label>الدقة <select id="detail"><option value="12">سريع</option><option value="20" selected>دقيق</option><option value="32">دقيق جداً (بطيء)</option></select></label>
+  <label>الدقة <select id="detail">
+    <option value="12,1">سريع</option>
+    <option value="20,1">دقيق</option>
+    <option value="14,2" selected>دقيق جداً (تكبير أجزاء)</option>
+    <option value="16,3">فائق (بطيء جداً)</option></select></label>
+  <label><input id="smooth" type="checkbox" checked> تحسين الحواف</label>
   <button id="stop" hidden>⏹️ إيقاف</button>
 </div>
 <div class="row" id="tools">
