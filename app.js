@@ -1,6 +1,9 @@
-const TRANSFORMERS = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.5';
+const CDN = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@';
+const MODELS = {
+  sam2: { name: 'SAM 2.1', lib: CDN + '3.8.1', cls: 'Sam2Model', id: 'onnx-community/sam2.1-hiera-tiny-ONNX' },
+  slim: { name: 'SlimSAM', lib: CDN + '3.7.5', cls: 'SamModel', id: 'Xenova/slimsam-77-uniform' },
+};
 const JSZIP = 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/+esm';
-const MODEL = 'Xenova/slimsam-77-uniform';
 const MAX_SIDE = 1024; // حجم العمل؛ التصدير يبقى بالدقة الأصلية
 
 const $ = (id) => document.getElementById(id);
@@ -27,17 +30,57 @@ let encoded = null;            // { inputs, embeddings }
 let busy = false;              // الفصل التلقائي يعمل
 let stopped = false;
 
-function loadModel() {
-  loadModel.promise ??= (async () => {
-    const t = await import(TRANSFORMERS);
+const loaded = {};
+let preparing = 0; // يلغي تحضيراً قديماً عند تغيير الصورة أو النموذج
+
+function loadModel(key) {
+  loaded[key] ??= (async () => {
+    const m = MODELS[key];
+    const t = await import(m.lib);
     const [model, processor] = await Promise.all([
-      t.SamModel.from_pretrained(MODEL),
-      t.AutoProcessor.from_pretrained(MODEL),
+      t[m.cls].from_pretrained(m.id),
+      t.AutoProcessor.from_pretrained(m.id),
     ]);
     return { model, processor, Tensor: t.Tensor, RawImage: t.RawImage };
-  })().catch((e) => { loadModel.promise = null; throw e; });
-  return loadModel.promise;
+  })().catch((e) => { delete loaded[key]; throw e; });
+  return loaded[key];
 }
+
+// يحلل الصورة بالنموذج المختار، ويرجع إلى SlimSAM إذا فشل
+async function prepare(key) {
+  const mine = ++preparing;
+  const img = session;
+  const stale = () => mine !== preparing || img !== session;
+  encoded = null; request++;
+  $('auto').disabled = true;
+  try {
+    status(`⏳ تحميل ${MODELS[key].name} (أول مرة فقط قد يطول)...`);
+    const next = await loadModel(key);
+    if (stale()) return;
+    status('⏳ تحليل الصورة...');
+    const inputs = await next.processor(next.RawImage.fromCanvas(work).rgb());
+    const embeddings = await next.model.get_image_embeddings(inputs);
+    if (stale()) return;
+    ai = next;
+    encoded = { inputs, embeddings };
+    await decode([{ x: work.width / 2, y: work.height / 2, label: 1 }]); // تجربة
+    if (stale()) return;
+    $('auto').disabled = false;
+    status(`✅ جاهز (${MODELS[key].name}). المس قطعة أو اضغط فصّخ تلقائياً.`);
+    if (points.length) runAI();
+  } catch (err) {
+    console.error(err);
+    if (stale()) return;
+    encoded = null;
+    if (key !== 'slim') {
+      $('model').value = 'slim';
+      return prepare('slim');
+    }
+    status('⚠️ الذكاء الاصطناعي لم يعمل. استخدم الفرشاة 🖌️، أو أعد تحميل الصفحة.');
+  }
+}
+
+$('model').addEventListener('change', () => { if (work && !busy) prepare($('model').value); });
 
 $('file').addEventListener('change', async (e) => {
   const file = e.target.files[0];
@@ -63,23 +106,8 @@ $('file').addEventListener('change', async (e) => {
   renderParts();
   resetSelection();
 
-  try {
-    status('⏳ تحميل الذكاء الاصطناعي (أول مرة فقط قد يطول)...');
-    ai = await loadModel();
-    if (mine !== session) return;
-    status('⏳ تحليل الصورة...');
-    const image = ai.RawImage.fromCanvas(work).rgb();
-    const inputs = await ai.processor(image);
-    const embeddings = await ai.model.get_image_embeddings(inputs);
-    if (mine !== session) return;
-    encoded = { inputs, embeddings };
-    $('auto').disabled = false;
-    status('✅ المس القطعة التي تريد فصلها.');
-    if (points.length) runAI();
-  } catch (err) {
-    console.error(err);
-    if (mine === session) status('⚠️ الذكاء الاصطناعي لم يعمل. استخدم الفرشاة 🖌️، أو أعد تحميل الصفحة.');
-  }
+  $('model').disabled = false;
+  await prepare($('model').value);
 });
 
 function resetSelection() {
@@ -168,7 +196,7 @@ async function runAI() {
 // يعيد 3 أقنعة (بحجم نسخة العمل) ودرجاتها لمجموعة نقاط
 async function decode(pts) {
   const { inputs, embeddings } = encoded;
-  const [rh, rw] = inputs.reshaped_input_sizes[0];
+  const [rh, rw] = inputs.reshaped_input_sizes?.[0] ?? [1024, 1024];
   const coords = pts.flatMap((p) => [p.x / work.width * rw, p.y / work.height * rh]);
   const out = await ai.model({
     ...embeddings,
@@ -229,6 +257,7 @@ $('auto').addEventListener('click', async () => {
   const taken = used.getContext('2d').getImageData(0, 0, W, H).data;
   const free = (i) => alpha[i * 4 + 3] > 10 && taken[i * 4 + 3] <= 10;
   busy = true; stopped = false;
+  $('model').disabled = true;
   resetSelection();
   $('auto').disabled = true; $('stop').hidden = false; $('zip').disabled = true;
 
@@ -278,6 +307,7 @@ $('auto').addEventListener('click', async () => {
   } finally {
     if (mine === session) {
       busy = false;
+      $('model').disabled = false;
       $('auto').disabled = false; $('stop').hidden = true;
       renderParts();
       draw();
