@@ -24,6 +24,8 @@ let session = 0;               // يتغير مع كل صورة جديدة
 let request = 0;               // يلغي نتائج الذكاء الاصطناعي القديمة
 let ai = null;                 // { model, processor, Tensor, RawImage }
 let encoded = null;            // { inputs, embeddings }
+let busy = false;              // الفصل التلقائي يعمل
+let stopped = false;
 
 function loadModel() {
   loadModel.promise ??= (async () => {
@@ -56,7 +58,8 @@ $('file').addEventListener('change', async (e) => {
   view.width = work.width; view.height = work.height;
   view.style.display = 'block';
   used = canvas(work.width, work.height);
-  parts = []; encoded = null;
+  parts = []; encoded = null; busy = false;
+  $('auto').disabled = true; $('stop').hidden = true;
   renderParts();
   resetSelection();
 
@@ -70,6 +73,7 @@ $('file').addEventListener('change', async (e) => {
     const embeddings = await ai.model.get_image_embeddings(inputs);
     if (mine !== session) return;
     encoded = { inputs, embeddings };
+    $('auto').disabled = false;
     status('✅ المس القطعة التي تريد فصلها.');
     if (points.length) runAI();
   } catch (err) {
@@ -131,35 +135,24 @@ function draw() {
     ctx.fill();
   }
   const empty = isEmpty(sel);
-  $('save').disabled = empty;
-  $('clear').disabled = empty && !points.length;
+  $('save').disabled = busy || empty;
+  $('clear').disabled = busy || (empty && !points.length);
 }
 
 async function runAI() {
-  if (!encoded || !points.some((p) => p.label)) {
+  if (busy || !encoded || !points.some((p) => p.label)) {
     aiMask = canvas(work.width, work.height);
     draw();
     return;
   }
   const mine = ++request;
-  const { inputs, embeddings } = encoded;
-  const [rh, rw] = inputs.reshaped_input_sizes[0];
-  const coords = points.flatMap((p) => [p.x / work.width * rw, p.y / work.height * rh]);
   try {
     status('⏳ ...');
-    const out = await ai.model({
-      ...embeddings,
-      input_points: new ai.Tensor('float32', Float32Array.from(coords), [1, 1, points.length, 2]),
-      input_labels: new ai.Tensor('int64', BigInt64Array.from(points.map((p) => BigInt(p.label))), [1, 1, points.length]),
-    });
-    const masks = await ai.processor.post_process_masks(
-      out.pred_masks, inputs.original_sizes, inputs.reshaped_input_sizes);
+    const { data, scores } = await decode(points);
     if (mine !== request) return;
-    const scores = out.iou_scores.data;
     let best = 0;
     for (let i = 1; i < scores.length; i++) if (scores[i] > scores[best]) best = i;
     const size = work.width * work.height;
-    const data = masks[0].data;
     const img = new ImageData(work.width, work.height);
     for (let i = 0; i < size; i++) if (data[best * size + i]) img.data[i * 4 + 3] = 255;
     aiMask = canvas(work.width, work.height);
@@ -171,6 +164,128 @@ async function runAI() {
     status('⚠️ تعذر التحديد. استخدم الفرشاة 🖌️.');
   }
 }
+
+// يعيد 3 أقنعة (بحجم نسخة العمل) ودرجاتها لمجموعة نقاط
+async function decode(pts) {
+  const { inputs, embeddings } = encoded;
+  const [rh, rw] = inputs.reshaped_input_sizes[0];
+  const coords = pts.flatMap((p) => [p.x / work.width * rw, p.y / work.height * rh]);
+  const out = await ai.model({
+    ...embeddings,
+    input_points: new ai.Tensor('float32', Float32Array.from(coords), [1, 1, pts.length, 2]),
+    input_labels: new ai.Tensor('int64', BigInt64Array.from(pts.map((p) => BigInt(p.label))), [1, 1, pts.length]),
+  });
+  const masks = await ai.processor.post_process_masks(
+    out.pred_masks, inputs.original_sizes, inputs.reshaped_input_sizes);
+  return { data: masks[0].data, scores: out.iou_scores.data };
+}
+
+// قطعة صغيرة مقصوصة على حدودها: { x, y, w, h, bits, area }
+function piece(indices) {
+  const W = work.width;
+  let x0 = W, y0 = work.height, x1 = 0, y1 = 0;
+  for (const i of indices) {
+    const x = i % W, y = (i - x) / W;
+    if (x < x0) x0 = x; if (x > x1) x1 = x;
+    if (y < y0) y0 = y; if (y > y1) y1 = y;
+  }
+  const w = x1 - x0 + 1, h = y1 - y0 + 1;
+  const bits = new Uint8Array(w * h);
+  for (const i of indices) bits[(Math.floor(i / W) - y0) * w + (i % W) - x0] = 1;
+  return { x: x0, y: y0, w, h, bits, area: indices.length };
+}
+
+function overlap(a, b) { // IoU
+  let n = 0;
+  for (let y = Math.max(a.y, b.y); y < Math.min(a.y + a.h, b.y + b.h); y++)
+    for (let x = Math.max(a.x, b.x); x < Math.min(a.x + a.w, b.x + b.w); x++)
+      n += a.bits[(y - a.y) * a.w + x - a.x] & b.bits[(y - b.y) * b.w + x - b.x];
+  return n / (a.area + b.area - n);
+}
+
+// يقسم البكسلات إلى جزر متصلة
+function islands(indices) {
+  const W = work.width, left = new Set(indices), result = [];
+  for (const start of indices) {
+    if (!left.delete(start)) continue;
+    const group = [start];
+    for (let k = 0; k < group.length; k++) {
+      const i = group[k];
+      for (const n of [i - W, i + W, i % W ? i - 1 : -1, i % W < W - 1 ? i + 1 : -1])
+        if (left.delete(n)) group.push(n);
+    }
+    result.push(group);
+  }
+  return result;
+}
+
+$('auto').addEventListener('click', async () => {
+  if (busy || !encoded) return;
+  const mine = session;
+  const grid = +$('detail').value;
+  const W = work.width, H = work.height, size = W * H;
+  const minArea = Math.max(30, Math.round(size / (grid * grid * 12)));
+  const alpha = work.getContext('2d').getImageData(0, 0, W, H).data;
+  const taken = used.getContext('2d').getImageData(0, 0, W, H).data;
+  const free = (i) => alpha[i * 4 + 3] > 10 && taken[i * 4 + 3] <= 10;
+  busy = true; stopped = false;
+  resetSelection();
+  $('auto').disabled = true; $('stop').hidden = false; $('zip').disabled = true;
+
+  try {
+    const found = [];
+    for (let n = 0; n < grid * grid && !stopped; n++) {
+      const x = Math.floor((n % grid + 0.5) * W / grid);
+      const y = Math.floor((Math.floor(n / grid) + 0.5) * H / grid);
+      status(`⏳ فحص الصورة ${Math.round(n / (grid * grid) * 100)}%`);
+      await new Promise((r) => setTimeout(r)); // حتى تبقى الصفحة تستجيب
+      if (!free(y * W + x)) continue;
+      const { data, scores } = await decode([{ x, y, label: 1 }]);
+      if (mine !== session) return;
+      let best = null; // أصغر قناع جيد = أدق قطعة
+      for (let m = 0; m < scores.length; m++) {
+        if (scores[m] < 0.75) continue;
+        const idx = [];
+        for (let i = 0; i < size; i++) if (data[m * size + i] && free(i)) idx.push(i);
+        if (idx.length >= minArea && idx.length < size * 0.6 && (!best || idx.length < best.idx.length))
+          best = { idx, score: scores[m] };
+      }
+      if (!best) continue;
+      const p = { ...piece(best.idx), score: best.score };
+      if (!found.some((q) => overlap(p, q) > 0.8)) found.push(p);
+    }
+
+    status('⏳ ترتيب القطع...');
+    const claimed = new Uint8Array(size);
+    let count = 0;
+    for (const p of found.sort((a, b) => a.area - b.area)) {
+      const idx = [];
+      for (let j = 0; j < p.bits.length; j++) {
+        const i = (p.y + Math.floor(j / p.w)) * W + p.x + (j % p.w);
+        if (p.bits[j] && !claimed[i]) idx.push(i);
+      }
+      for (const group of islands(idx)) {
+        if (group.length < minArea || parts.length >= 300) continue;
+        for (const i of group) claimed[i] = 1;
+        addPart(piece(group));
+        count++;
+      }
+    }
+    status(count ? `✅ خرجت ${count} قطعة. احذف ما لا تريده ثم نزّل ZIP.` : '⚠️ لم أجد قطعاً. حددها باللمس.');
+  } catch (err) {
+    console.error(err);
+    if (mine === session) status('⚠️ توقف الفصل التلقائي. جرّب دقة أقل.');
+  } finally {
+    if (mine === session) {
+      busy = false;
+      $('auto').disabled = false; $('stop').hidden = true;
+      renderParts();
+      draw();
+    }
+  }
+});
+
+$('stop').addEventListener('click', () => { stopped = true; });
 
 $('tools').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-mode]');
@@ -243,36 +358,61 @@ function cut(mask, invert = false) {
 const toBlob = (c) => new Promise((ok, fail) =>
   c.toBlob((b) => (b ? ok(b) : fail(new Error('toBlob'))), 'image/png'));
 
-$('save').addEventListener('click', async () => {
+function maskCanvas(p) {
+  const img = new ImageData(p.w, p.h);
+  for (let j = 0; j < p.bits.length; j++) if (p.bits[j]) img.data[j * 4 + 3] = 255;
+  const c = canvas(p.w, p.h);
+  c.getContext('2d').putImageData(img, 0, 0);
+  return c;
+}
+
+// قناع القطعة بحجم نسخة العمل
+function fullMask(p) {
+  const c = canvas(work.width, work.height);
+  c.getContext('2d').drawImage(maskCanvas(p), p.x, p.y);
+  return c;
+}
+
+function addPart(p) {
+  used.getContext('2d').drawImage(maskCanvas(p), p.x, p.y);
+  const s = Math.min(1, 160 / Math.max(p.w, p.h));
+  const thumb = canvas(Math.max(1, Math.round(p.w * s)), Math.max(1, Math.round(p.h * s)));
+  const x = thumb.getContext('2d');
+  x.drawImage(work, p.x, p.y, p.w, p.h, 0, 0, thumb.width, thumb.height);
+  x.globalCompositeOperation = 'destination-in';
+  x.drawImage(maskCanvas(p), 0, 0, thumb.width, thumb.height);
+  parts.push({ ...p, name: `part-${parts.length + 1}`, thumb: thumb.toDataURL() });
+}
+
+$('save').addEventListener('click', () => {
   const mask = selection();
-  if (isEmpty(mask)) return;
-  const mine = session;
-  used.getContext('2d').drawImage(mask, 0, 0);
+  const d = mask.getContext('2d').getImageData(0, 0, mask.width, mask.height).data;
+  const idx = [];
+  for (let i = 0; i < mask.width * mask.height; i++) if (d[i * 4 + 3] > 10) idx.push(i);
+  if (!idx.length) return;
+  addPart(piece(idx));
   resetSelection();
-  const blob = await toBlob(cut(mask));
-  if (mine !== session) return;
-  parts.push({ name: `part-${parts.length + 1}`, mask, blob, url: URL.createObjectURL(blob) });
   renderParts();
   status('✅ حُفظت. حدد القطعة التالية أو نزّل ZIP.');
 });
 
 function renderParts() {
-  $('zip').disabled = !parts.length;
+  $('zip').disabled = busy || !parts.length;
   $('parts').replaceChildren(...parts.map((part, i) => {
     const d = document.createElement('div');
     d.className = 'part';
     const img = document.createElement('img');
-    img.src = part.url;
+    img.src = part.thumb;
     const name = document.createElement('input');
     name.value = part.name;
     name.addEventListener('input', () => { part.name = name.value; });
     const del = document.createElement('button');
     del.textContent = '🗑️ حذف';
     del.addEventListener('click', () => {
-      URL.revokeObjectURL(part.url);
+      if (busy) return;
       parts.splice(i, 1);
       used = canvas(work.width, work.height);
-      for (const p of parts) used.getContext('2d').drawImage(p.mask, 0, 0);
+      for (const p of parts) used.getContext('2d').drawImage(maskCanvas(p), p.x, p.y);
       renderParts();
       draw();
     });
@@ -286,10 +426,11 @@ $('zip').addEventListener('click', async () => {
     status('⏳ تجهيز الملف...');
     const { default: JSZip } = await import(JSZIP);
     const zip = new JSZip();
-    parts.forEach((p, i) => {
+    for (const [i, p] of parts.entries()) {
+      status(`⏳ تجهيز القطعة ${i + 1} من ${parts.length}`);
       const safe = p.name.replace(/[\\/:*?"<>|]/g, '_').trim() || 'part';
-      zip.file(`${String(i + 1).padStart(2, '0')}-${safe}.png`, p.blob);
-    });
+      zip.file(`${String(i + 1).padStart(2, '0')}-${safe}.png`, await toBlob(cut(fullMask(p))));
+    }
     zip.file('00-background.png', await toBlob(cut(used, true)));
     const a = document.createElement('a');
     a.href = URL.createObjectURL(await zip.generateAsync({ type: 'blob' }));

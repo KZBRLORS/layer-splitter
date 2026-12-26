@@ -9,6 +9,8 @@
   body{margin:0;background:#15161a;color:#eee;font-family:system-ui,sans-serif;padding:12px;max-width:900px;margin-inline:auto}
   h1{font-size:1.3rem;margin:4px 0 8px}
   button,.file{background:#2c2f38;color:#eee;border:1px solid #444;border-radius:10px;padding:10px 12px;font-size:.95rem;cursor:pointer}
+  select{background:#2c2f38;color:#eee;border:1px solid #444;border-radius:8px;padding:8px}
+  button[hidden]{display:none}
   button.on{background:#3b6cff;border-color:#3b6cff}
   button.main{background:#1f9d57;border-color:#1f9d57}
   button:disabled{opacity:.4}
@@ -29,6 +31,11 @@
 <label class="file">📷 اختر صورة الرندر<input id="file" type="file" accept="image/*"></label>
 <p id="status">ابدأ باختيار صورة. ابدأ بالقطع الأمامية (مثل اليد) ثم التي خلفها.</p>
 
+<div class="row">
+  <button id="auto" class="main" disabled>✨ فصّخ تلقائياً</button>
+  <label>الدقة <select id="detail"><option value="12">سريع</option><option value="20" selected>دقيق</option><option value="32">دقيق جداً (بطيء)</option></select></label>
+  <button id="stop" hidden>⏹️ إيقاف</button>
+</div>
 <div class="row" id="tools">
   <button data-mode="plus" class="on">➕ حدد</button>
   <button data-mode="minus">➖ استثنِ</button>
