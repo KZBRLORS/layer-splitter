@@ -43,6 +43,15 @@
   .bar{height:12px;border-radius:99px;background:rgba(255,255,255,.1);overflow:hidden;margin-top:10px;direction:ltr}
   #fill{height:100%;width:0;background:linear-gradient(90deg,#7b2ff7,#22e3a5);transition:width .25s}
   .row{display:flex;justify-content:space-between}
+  select{width:100%;margin-top:8px;padding:14px;border-radius:14px;background:#15152a;color:#fff;border:1px solid rgba(255,255,255,.15);font-size:1rem}
+  details{margin-top:16px;background:rgba(0,0,0,.25);border-radius:14px;padding:12px}
+  summary{cursor:pointer;font-weight:700}
+  #cuts{max-height:260px;overflow:auto;margin-top:8px}
+  .cut{display:flex;gap:6px;margin-top:6px}
+  .cut button{background:rgba(255,255,255,.08);color:#fff;border:0;border-radius:10px;padding:10px;cursor:pointer}
+  .cut button:first-child{flex:1;text-align:start}
+  .cut.off button:first-child{opacity:.45;text-decoration:line-through}
+  #report{color:#c9b8ff;font-size:.92rem;line-height:1.7}
   video{width:100%;max-height:60vh;border-radius:14px;background:#000}
   #error{border-color:#ff3d71;color:#ff9bb3}
   footer{text-align:center;color:#6f6f8a;font-size:.8rem;margin-top:22px}
@@ -65,6 +74,14 @@
   <section id="error" class="card" hidden></section>
 
   <section id="settings" class="card" hidden>
+    <video id="source" controls playsinline preload="metadata"></video>
+    <p id="report"></p>
+    <div class="field" style="margin:0 0 14px"><label for="mode">وضع القص</label>
+      <select id="mode">
+        <option value="safe">🛡️ آمن: التجمد الصامت فقط</option>
+        <option value="freeze">🧊 كل التجمد</option>
+        <option value="jump">⚡ قص سريع: التجمد والصمت</option>
+      </select></div>
     <div class="stats">
       <div><strong id="sframes">0</strong><small>فريم سيُحذف</small></div>
       <div><strong id="stime">0</strong><small>وقت ميت</small></div>
@@ -73,6 +90,9 @@
     <canvas id="timeline" width="1200" height="46"></canvas>
     <div class="legend"><span><i style="background:#22e3a5"></i>يبقى</span><span><i style="background:#ff3d71"></i>يُحذف</span></div>
 
+    <details><summary>راجع القطوعات (<span id="found">0</span>)</summary><div id="cuts"></div></details>
+
+    <div class="field"><label><span>🧠 ضبط ذكي تلقائي</span><input id="smart" type="checkbox" checked></label></div>
     <div class="field">
       <label for="sens">حساسية الكشف <output id="sensv"></output></label>
       <input id="sens" type="range" min="0" max="100" value="30">

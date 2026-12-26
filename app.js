@@ -1,4 +1,4 @@
-import { analyze, keptRanges } from './detect.js';
+import { analyze, keptRanges, autoThreshold, silenceDetector, segments } from './detect.js';
 
 const LIB = 'https://cdn.jsdelivr.net/npm/mediabunny@1/+esm';
 const AW = 192; // عرض صورة التحليل
@@ -6,7 +6,10 @@ const $ = (id) => document.getElementById(id);
 
 let M, file, input, vtrack, atrack;
 let frames = [], drop = [], W = 0, H = 0, AH = 108, t0 = 0;
-let job = 0, busy = false, url = '';
+let job = 0, busy = false, url = '', srcUrl = '';
+let auto = 1.44, silent = null, cuts = [];
+const restored = new Set(); // قطوعات ألغاها المستخدم (رقم أول فريم)
+const STEP = 0.02;
 
 const fmt = (s) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
 const show = (id, on = true) => { $(id).hidden = !on; };
@@ -33,14 +36,17 @@ function canvas(w, h) {
 function options() {
   const s = +$('sens').value;
   return {
-    threshold: 0.4 + (s / 100) ** 2 * 11.6,
+    threshold: $('smart').checked ? auto : 0.4 + (s / 100) ** 2 * 11.6,
+    mode: silent ? $('mode').value : 'freeze',
+    silent,
     minFreeze: +$('min').value,
     black: $('black').checked,
   };
 }
 
 function labels() {
-  $('sensv').textContent = $('sens').value;
+  $('sens').disabled = $('smart').checked;
+  $('sensv').textContent = $('smart').checked ? 'تلقائي' : $('sens').value;
   const m = +$('min').value;
   $('minv').textContent = m ? `${m.toFixed(2)} ث` : 'كل فريم مكرر';
 }
@@ -48,7 +54,7 @@ function labels() {
 async function load(f) {
   if (!f || busy) return;
   const mine = ++job;
-  busy = true; file = f; frames = [];
+  busy = true; file = f; frames = []; silent = null; restored.clear();
   for (const id of ['error', 'settings', 'result']) show(id, false);
   show('cancel');
   const lock = await navigator.wakeLock?.request('screen').catch(() => null);
@@ -84,6 +90,20 @@ async function load(f) {
     for (let i = 0; i < frames.length - 1; i++) frames[i].d = frames[i + 1].t - frames[i].t;
     if (!frames[frames.length - 1].d) frames[frames.length - 1].d = 1 / 30;
     t0 = frames[0].t;
+    auto = autoThreshold(frames, AW, AH);
+    if (atrack) {
+      progress('الاستماع إلى الصوت...', 0);
+      try {
+        const levels = await loudness(total, mine);
+        if (mine !== job) return;
+        silent = silenceDetector(levels, STEP);
+      } catch (err) { console.error(err); }
+    }
+    $('mode').disabled = !silent;
+    $('mode').value = silent ? 'safe' : 'freeze';
+    URL.revokeObjectURL(srcUrl);
+    srcUrl = URL.createObjectURL(f);
+    $('source').src = srcUrl;
     show('progress', false);
     show('settings');
     busy = false;
@@ -96,11 +116,35 @@ async function load(f) {
   }
 }
 
+// شدة الصوت لكل 20 مللي ثانية
+async function loudness(total, mine) {
+  if (!(await atrack.canDecode())) throw new Error('audio');
+  const sum = [], count = [];
+  for await (const s of new M.AudioSampleSink(atrack).samples()) {
+    if (mine !== job) { s.close(); break; }
+    const data = new Float32Array(s.numberOfFrames);
+    s.copyTo(data, { planeIndex: 0, format: 'f32-planar', frameOffset: 0, frameCount: s.numberOfFrames });
+    for (let i = 0; i < data.length; i++) {
+      const k = Math.floor((s.timestamp + i / s.sampleRate) / STEP);
+      if (k < 0) continue;
+      sum[k] = (sum[k] || 0) + data[i] ** 2;
+      count[k] = (count[k] || 0) + 1;
+    }
+    progress('الاستماع إلى الصوت...', Math.min(1, s.timestamp / total));
+    s.close();
+  }
+  return Array.from({ length: sum.length }, (_, k) => (count[k] ? Math.sqrt(sum[k] / count[k]) : 0));
+}
+
 // يعيد الحساب فوراً عند تغيير الإعدادات دون قراءة الفيديو من جديد
 function update() {
   labels();
   if (!frames.length) return;
   drop = analyze(frames, AW, AH, options());
+  cuts = segments(frames, drop);
+  for (const c of cuts) if (restored.has(c.from)) drop.fill(null, c.from, c.to + 1);
+  report();
+  renderCuts();
   const total = frames.reduce((s, f) => s + f.d, 0);
   const cut = frames.reduce((s, f, i) => s + (drop[i] ? f.d : 0), 0);
   $('sframes').textContent = drop.filter(Boolean).length;
@@ -115,6 +159,52 @@ function update() {
     x.fillStyle = drop[i] ? '#ff3d71' : '#22e3a5';
     x.fillRect((f.t - t0) / total * tl.width, 0, Math.max(1, f.d / total * tl.width), tl.height);
   });
+}
+
+const NAMES = { freeze: '🧊 تجمد', black: '⬛ أسود', silence: '🔇 صمت' };
+
+function report() {
+  const notes = [];
+  if ($('smart').checked) notes.push('ضبطت الحساسية حسب ضوضاء هذا الفيديو.');
+  // فريمات مكررة مفردة كثيرة = معدل إطارات مرفوع، لا تجمد
+  let single = 0, run = 0;
+  const th = options().threshold;
+  for (let i = 1; i <= frames.length; i++) {
+    const same = i < frames.length && frames[i].gray.every((v, k) => Math.abs(v - frames[i - 1].gray[k]) <= th + 1);
+    if (same) run++;
+    else { if (run >= 1 && run <= 2) single++; run = 0; }
+  }
+  if (single > frames.length * 0.2) notes.push('الفيديو فيه فريمات مكررة بانتظام؛ لا تخفض "أقل مدة تجمد" كثيراً.');
+  if (!silent) notes.push('لا يوجد صوت يمكن تحليله.');
+  else if ($('mode').value === 'safe') notes.push('لن أقطع أي تجمد فيه كلام أو صوت.');
+  $('report').textContent = '🧠 ' + notes.join(' ');
+}
+
+function renderCuts() {
+  $('cuts').replaceChildren(...cuts.slice(0, 200).map((c) => {
+    const row = document.createElement('div');
+    row.className = 'cut' + (restored.has(c.from) ? ' off' : '');
+    const view = document.createElement('button');
+    view.textContent = `▶ ${fmt(c.start - t0)} ← ${fmt(c.end - t0)}  ${NAMES[c.reason]}`;
+    view.addEventListener('click', () => peek(c.start));
+    const keep = document.createElement('button');
+    keep.textContent = restored.has(c.from) ? 'احذفه' : 'أبقِه';
+    keep.addEventListener('click', () => {
+      if (busy) return;
+      if (!restored.delete(c.from)) restored.add(c.from);
+      update();
+    });
+    row.append(view, keep);
+    return row;
+  }));
+  $('found').textContent = cuts.length;
+}
+
+function peek(t) {
+  const v = $('source');
+  v.currentTime = Math.max(0, t - 0.3);
+  v.play().catch(() => {});
+  v.scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 
 async function pickCodecs() {
@@ -171,7 +261,7 @@ async function exportVideo() {
   busy = true;
   show('error', false); show('result', false); show('cancel');
   $('export').disabled = true;
-  for (const id of ['sens', 'min', 'black', 'file']) $(id).disabled = true;
+  for (const id of ['sens', 'min', 'black', 'file', 'smart', 'mode']) $(id).disabled = true;
   const lock = await navigator.wakeLock?.request('screen').catch(() => null);
   let output;
   try {
@@ -229,8 +319,10 @@ async function exportVideo() {
     if (mine === job) { show('progress', false); fail('فشل التصدير: ' + (err.message || err), err); }
   } finally {
     lock?.release();
-    for (const id of ['sens', 'min', 'black', 'file']) $(id).disabled = false;
+    for (const id of ['sens', 'min', 'black', 'file', 'smart', 'mode']) $(id).disabled = false;
+    $('mode').disabled = !silent; labels();
     busy = false; show('cancel', false); $('export').disabled = false;
+    renderCuts();
   }
 }
 
@@ -242,7 +334,13 @@ $('cancel').addEventListener('click', () => {
   if (!$('settings').hidden) return; // إلغاء التصدير: finally يعيد الأزرار
   busy = false;
 });
-for (const id of ['sens', 'min', 'black']) $(id).addEventListener('input', update);
+for (const id of ['sens', 'min', 'black', 'smart', 'mode']) $(id).addEventListener('input', update);
+$('timeline').addEventListener('click', (e) => {
+  if (!frames.length) return;
+  const r = e.currentTarget.getBoundingClientRect();
+  const total = frames.reduce((s, f) => s + f.d, 0);
+  peek(t0 + (e.clientX - r.left) / r.width * total);
+});
 const drop_ = $('drop');
 drop_.addEventListener('dragover', (e) => e.preventDefault());
 drop_.addEventListener('drop', (e) => { e.preventDefault(); load(e.dataTransfer.files[0]); });
