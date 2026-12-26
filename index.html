@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>مقسّم الطبقات</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;background:#15161a;color:#eee;font-family:system-ui,sans-serif;padding:12px;max-width:900px;margin-inline:auto}
+  h1{font-size:1.3rem;margin:4px 0 8px}
+  button,.file{background:#2c2f38;color:#eee;border:1px solid #444;border-radius:10px;padding:10px 12px;font-size:.95rem;cursor:pointer}
+  button.on{background:#3b6cff;border-color:#3b6cff}
+  button.main{background:#1f9d57;border-color:#1f9d57}
+  button:disabled{opacity:.4}
+  .row{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0;align-items:center}
+  #status{min-height:1.4em;color:#ffd36b;font-size:.9rem}
+  #view{display:none;width:100%;height:auto;touch-action:pinch-zoom;border-radius:8px;
+        background:repeating-conic-gradient(#333 0 25%,#222 0 50%) 0 0/20px 20px}
+  #parts{display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:8px;margin-top:8px}
+  .part{background:#23252d;border-radius:8px;padding:6px;text-align:center}
+  .part img{width:100%;height:90px;object-fit:contain}
+  .part input{width:100%;background:#15161a;color:#eee;border:1px solid #444;border-radius:6px;padding:4px;margin:4px 0}
+  .part button{padding:4px 8px;font-size:.8rem}
+  input[type=file]{display:none}
+</style>
+</head>
+<body>
+<h1>✂️ مقسّم الطبقات للمصممين</h1>
+<label class="file">📷 اختر صورة الرندر<input id="file" type="file" accept="image/*"></label>
+<p id="status">ابدأ باختيار صورة. ابدأ بالقطع الأمامية (مثل اليد) ثم التي خلفها.</p>
+
+<div class="row" id="tools">
+  <button data-mode="plus" class="on">➕ حدد</button>
+  <button data-mode="minus">➖ استثنِ</button>
+  <button data-mode="brush">🖌️ فرشاة</button>
+  <button data-mode="erase">🧽 ممحاة</button>
+  <label>الحجم <input id="size" type="range" min="4" max="80" value="24"></label>
+</div>
+<canvas id="view"></canvas>
+<div class="row">
+  <button id="save" class="main" disabled>✅ احفظ القطعة</button>
+  <button id="clear" disabled>↩️ مسح التحديد</button>
+  <button id="zip" disabled>⬇️ نزّل ZIP</button>
+</div>
+<div id="parts"></div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
