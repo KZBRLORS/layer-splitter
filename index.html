@@ -3,64 +3,98 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>مقسّم الطبقات</title>
+<meta name="theme-color" content="#07070d">
+<title>FrameCut — إزالة الفريمات المتجمدة</title>
 <style>
   *{box-sizing:border-box}
-  body{margin:0;background:#15161a;color:#eee;font-family:system-ui,sans-serif;padding:12px;max-width:900px;margin-inline:auto}
-  h1{font-size:1.3rem;margin:4px 0 8px}
-  button,.file{background:#2c2f38;color:#eee;border:1px solid #444;border-radius:10px;padding:10px 12px;font-size:.95rem;cursor:pointer}
-  select{background:#2c2f38;color:#eee;border:1px solid #444;border-radius:8px;padding:8px}
-  button[hidden]{display:none}
-  button.on{background:#3b6cff;border-color:#3b6cff}
-  button.main{background:#1f9d57;border-color:#1f9d57}
-  button:disabled{opacity:.4}
-  .row{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0;align-items:center}
-  #status{min-height:1.4em;color:#ffd36b;font-size:.9rem}
-  #view{display:none;width:100%;height:auto;touch-action:pinch-zoom;border-radius:8px;
-        background:repeating-conic-gradient(#333 0 25%,#222 0 50%) 0 0/20px 20px}
-  #parts{display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:8px;margin-top:8px}
-  .part{background:#23252d;border-radius:8px;padding:6px;text-align:center}
-  .part img{width:100%;height:90px;object-fit:contain}
-  .part input{width:100%;background:#15161a;color:#eee;border:1px solid #444;border-radius:6px;padding:4px;margin:4px 0}
-  .part button{padding:4px 8px;font-size:.8rem}
+  body{margin:0;min-height:100vh;background:#07070d;color:#f4f4fb;font-family:system-ui,sans-serif;overflow-x:hidden}
+  body::before,body::after{content:"";position:fixed;width:70vmax;height:70vmax;border-radius:50%;filter:blur(90px);opacity:.28;z-index:-1;animation:float 14s ease-in-out infinite alternate}
+  body::before{background:#7b2ff7;top:-30vmax;right:-25vmax}
+  body::after{background:#00c2ff;bottom:-35vmax;left:-25vmax;animation-delay:-7s}
+  @keyframes float{to{transform:translate(8vmax,6vmax) scale(1.15)}}
+  main{max-width:640px;margin:auto;padding:28px 16px 48px}
+  header{text-align:center;margin-bottom:22px}
+  h1{margin:0;font-size:2.6rem;letter-spacing:-1px;background:linear-gradient(90deg,#b388ff,#4de1ff,#22e3a5);-webkit-background-clip:text;background-clip:text;color:transparent}
+  header p{margin:6px 0 0;color:#a9a9c2}
+  .card{background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);border-radius:22px;padding:18px;margin-top:14px;backdrop-filter:blur(14px)}
+  [hidden]{display:none!important}
+  #drop{display:block;text-align:center;padding:40px 18px;border:2px dashed rgba(179,136,255,.55);cursor:pointer}
+  #drop b{display:block;font-size:1.25rem;margin-top:8px}
+  #drop span{color:#a9a9c2;font-size:.9rem}
+  #drop .icon{font-size:3.2rem;color:inherit}
   input[type=file]{display:none}
+  .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center}
+  .stats div{background:rgba(0,0,0,.3);border-radius:14px;padding:12px 4px}
+  .stats strong{display:block;font-size:1.45rem;direction:ltr}
+  .stats small{color:#a9a9c2}
+  #timeline{width:100%;height:46px;border-radius:10px;margin:14px 0 4px;direction:ltr}
+  .legend{font-size:.8rem;color:#a9a9c2;display:flex;gap:14px}
+  .legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-inline-end:5px}
+  .field{margin-top:18px}
+  .field label{display:flex;justify-content:space-between}
+  .field output{color:#4de1ff}
+  .field small{color:#8d8da8}
+  input[type=range]{width:100%;accent-color:#8b5cf6;height:32px}
+  input[type=checkbox]{width:20px;height:20px;accent-color:#8b5cf6;vertical-align:middle}
+  .btn{display:block;width:100%;border:0;border-radius:16px;padding:16px;margin-top:18px;font-size:1.1rem;font-weight:700;color:#fff;text-align:center;text-decoration:none;cursor:pointer;background:linear-gradient(90deg,#7b2ff7,#0099ff);box-shadow:0 8px 30px rgba(123,47,247,.45)}
+  .btn:disabled{opacity:.4;box-shadow:none}
+  .btn.green{background:linear-gradient(90deg,#00b37a,#00a8d6)}
+  .btn.ghost{background:rgba(255,255,255,.08);box-shadow:none}
+  .bar{height:12px;border-radius:99px;background:rgba(255,255,255,.1);overflow:hidden;margin-top:10px;direction:ltr}
+  #fill{height:100%;width:0;background:linear-gradient(90deg,#7b2ff7,#22e3a5);transition:width .25s}
+  .row{display:flex;justify-content:space-between}
+  video{width:100%;max-height:60vh;border-radius:14px;background:#000}
+  #error{border-color:#ff3d71;color:#ff9bb3}
+  footer{text-align:center;color:#6f6f8a;font-size:.8rem;margin-top:22px}
 </style>
 </head>
 <body>
-<h1>✂️ مقسّم الطبقات للمصممين</h1>
-<label class="file">📷 اختر صورة الرندر<input id="file" type="file" accept="image/*"></label>
-<p id="status">ابدأ باختيار صورة. ابدأ بالقطع الأمامية (مثل اليد) ثم التي خلفها.</p>
+<main>
+  <header><h1>FrameCut</h1><p>احذف الفريمات المتجمدة والسوداء من فيديوهاتك بضغطة</p></header>
 
-<div class="row">
-  <label>النموذج <select id="model">
-    <option value="base">أقوى (ثقيل ~300MB)</option>
-    <option value="small" selected>قوي (موصى به)</option>
-    <option value="sam2">متوسط</option>
-    <option value="slim">خفيف</option></select></label>
-  <button id="auto" class="main" disabled>✨ فصّخ تلقائياً</button>
-  <label>الدقة <select id="detail">
-    <option value="12,1">سريع</option>
-    <option value="20,1">دقيق</option>
-    <option value="14,2" selected>دقيق جداً (تكبير أجزاء)</option>
-    <option value="16,3">فائق (بطيء جداً)</option></select></label>
-  <label><input id="smooth" type="checkbox" checked> تحسين الحواف</label>
-  <button id="stop" hidden>⏹️ إيقاف</button>
-</div>
-<div class="row" id="tools">
-  <button data-mode="plus" class="on">➕ حدد</button>
-  <button data-mode="minus">➖ استثنِ</button>
-  <button data-mode="brush">🖌️ فرشاة</button>
-  <button data-mode="erase">🧽 ممحاة</button>
-  <label>الحجم <input id="size" type="range" min="4" max="80" value="24"></label>
-</div>
-<canvas id="view"></canvas>
-<div class="row">
-  <button id="save" class="main" disabled>✅ احفظ القطعة</button>
-  <button id="clear" disabled>↩️ مسح التحديد</button>
-  <button id="zip" disabled>⬇️ نزّل ZIP</button>
-</div>
-<div id="parts"></div>
+  <label id="drop" class="card">
+    <span class="icon">🎬</span><b>اختر فيديو</b><span>MP4 · MOV · WebM — لا يُرفع إلى أي سيرفر</span>
+    <input id="file" type="file" accept="video/*">
+  </label>
 
+  <section id="progress" class="card" hidden>
+    <div class="row"><span id="plabel"></span><b id="pvalue"></b></div>
+    <div class="bar"><div id="fill"></div></div>
+  </section>
+  <button id="cancel" class="btn ghost" hidden>إلغاء</button>
+  <section id="error" class="card" hidden></section>
+
+  <section id="settings" class="card" hidden>
+    <div class="stats">
+      <div><strong id="sframes">0</strong><small>فريم سيُحذف</small></div>
+      <div><strong id="stime">0</strong><small>وقت ميت</small></div>
+      <div><strong id="snew">0</strong><small>المدة الجديدة</small></div>
+    </div>
+    <canvas id="timeline" width="1200" height="46"></canvas>
+    <div class="legend"><span><i style="background:#22e3a5"></i>يبقى</span><span><i style="background:#ff3d71"></i>يُحذف</span></div>
+
+    <div class="field">
+      <label for="sens">حساسية الكشف <output id="sensv"></output></label>
+      <input id="sens" type="range" min="0" max="100" value="30">
+      <small>ارفعها إذا بقي تجمد، واخفضها إذا حُذفت حركة خفيفة.</small>
+    </div>
+    <div class="field">
+      <label for="min">أقل مدة تجمد <output id="minv"></output></label>
+      <input id="min" type="range" min="0" max="2" step="0.05" value="0.25">
+      <small>التجمد الأقصر من هذا يبقى.</small>
+    </div>
+    <div class="field"><label><span>حذف الفريمات السوداء</span><input id="black" type="checkbox" checked></label></div>
+    <button id="export" class="btn"></button>
+  </section>
+
+  <section id="result" class="card" hidden>
+    <video id="preview" controls playsinline></video>
+    <p id="size"></p>
+    <a id="download" class="btn green">⬇️ نزّل الفيديو</a>
+  </section>
+
+  <footer>المعالجة كلها تتم داخل هاتفك 🔒</footer>
+</main>
 <script type="module" src="app.js"></script>
 </body>
 </html>
